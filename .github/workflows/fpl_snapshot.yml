@@ -1,0 +1,32 @@
+name: FPL Webex Snapshot
+on:
+  schedule:
+    - cron: "0 */4 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Force post (1 = yes)"
+        default: "0"
+
+permissions:
+  contents: write
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install requests pandas numpy matplotlib
+      - run: python post_snapshot.py
+        env:
+          WEBEX_BOT_TOKEN: ${{ secrets.WEBEX_BOT_TOKEN }}
+          WEBEX_ROOM_ID: ${{ secrets.WEBEX_ROOM_ID }}
+          FORCE_POST: ${{ github.event.inputs.force }}
+      - name: Save state
+        run: |
+          git config user.name "fpl-bot"
+          git config user.email "fpl-bot@users.noreply.github.com"
+          git add state/ || true
+          git diff --staged --quiet || (git commit -m "Update last posted GW" && git push)
