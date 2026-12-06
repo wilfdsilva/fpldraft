@@ -1,9 +1,12 @@
 import os
 import json
 import pathlib
+import datetime
+from zoneinfo import ZoneInfo
+
 import requests
 import matplotlib
-matplotlib.use("Agg")  # draw images without needing a screen
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from fpl_core import fetch_league_df, build_dashboard_tables, prepare
@@ -13,24 +16,38 @@ TOKEN = os.environ["WEBEX_BOT_TOKEN"]
 ROOM_ID = os.environ["WEBEX_ROOM_ID"]
 STATE = pathlib.Path("state/last_posted_gw.json")
 FORCE = os.environ.get("FORCE_POST") == "1"
+IST = ZoneInfo("Asia/Kolkata")
 
-# --- 1. Has the gameweek finished, and have we already posted it? ---
-game = requests.get("https://draft.premierleague.com/api/game", timeout=30).json()
-gw, finished = game["current_event"], game["current_event_finished"]
+# --- 1. Which GW is due, according to fixtures.json? ---
+today = datetime.datetime.now(IST).date()
+fixtures = json.loads(pathlib.Path("fixtures.json").read_text())["gameweeks"]
+due = [
+    int(f["gameweek"].replace("GW", ""))
+    for f in fixtures
+    if datetime.date.fromisoformat(f["league_tables_update"]) <= today
+]
+target_gw = max(due) if due else 0
 
 last = json.loads(STATE.read_text())["gw"] if STATE.exists() else 0
-if not FORCE and (not finished or gw <= last):
-    print(f"Nothing to post (GW{gw}, finished={finished}, last posted={last})")
+if not FORCE and (target_gw == 0 or target_gw <= last):
+    print(f"Nothing to post (today={today}, due GW={target_gw}, last posted={last})")
     raise SystemExit(0)
 
 # --- 2. Build tables ---
 raw_df, err = fetch_league_df(LEAGUE_ID)
 if err:
     raise SystemExit(err)
-raw_df, max_gw = prepare(raw_df)
+raw_df, data_max = prepare(raw_df)
+
+# Normal run: post the due GW. Forced test run: post whatever is latest.
+max_gw = data_max if FORCE else target_gw
+if max_gw > data_max or max_gw == 0:
+    print(f"GW{max_gw} points not available yet (data goes to GW{data_max}); will retry next run")
+    raise SystemExit(0)
+
+raw_df = raw_df[raw_df["GW"] <= max_gw]
 points_pivot, winners_df, summary_df, *_ = build_dashboard_tables(raw_df, max_gw)
 
-# Latest GW table, sorted by that GW's points (ties -> higher season total)
 gw_col = f"GW{max_gw}"
 gw_tbl = (
     points_pivot[[gw_col, "Total"]].astype(int)
@@ -39,7 +56,6 @@ gw_tbl = (
     .rename(columns={"Teams": "Manager", gw_col: f"GW{max_gw} Pts"})
 )
 
-# Podium counts and cash table
 cash_tbl = (
     summary_df.sort_values("Total Cash (₹)", ascending=False)
     [["1st", "2nd", "3rd", "4th", "MOTM Wins", "Total Cash (₹)"]]
@@ -87,7 +103,8 @@ with open("snapshot.png", "rb") as f:
     )
 r.raise_for_status()
 
-# Remember what we posted so we never post the same GW twice
-STATE.parent.mkdir(exist_ok=True)
-STATE.write_text(json.dumps({"gw": max_gw}))
+# Forced test posts must not use up the real post
+if not FORCE:
+    STATE.parent.mkdir(exist_ok=True)
+    STATE.write_text(json.dumps({"gw": max_gw}))
 print(f"Posted GW{max_gw}")
