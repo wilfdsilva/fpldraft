@@ -1,14 +1,10 @@
 name: FPL Webex Snapshot
 on:
   schedule:
-    # Times are UTC: 04:30 = 10:00 AM IST, 12:30 = 6:00 PM IST.
-    # Dates are the league_tables_update dates from fixtures.json.
-    - cron: "30 4,12 7,16,23,29 12 *"      # Dec 2026: GW14-17
-    - cron: "30 4,12 1,4,9,20,27 1 *"      # Jan 2027: GW18-22
-    - cron: "30 4,12 3,7,12,21,28 2 *"     # Feb: GW23-27
-    - cron: "30 4,12 5,14,21 3 *"          # Mar: GW28-30
-    - cron: "30 4,12 11,18,25 4 *"         # Apr: GW31-33
-    - cron: "30 4,12 2,9,16,24,31 5 *"     # May: GW34-38
+    # Every day at 10:00 AM and 6:00 PM IST (04:30 and 12:30 UTC).
+    # post_snapshot.py reads fixtures.json and only posts when a gameweek
+    # is due and hasn't been posted yet; otherwise it exits in seconds.
+    - cron: "30 4,12 * * *"
   workflow_dispatch:
     inputs:
       force:
